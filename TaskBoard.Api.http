@@ -1,0 +1,44 @@
+@TaskBoard.Api_HostAddress = http://localhost:5056
+
+GET {{TaskBoard.Api_HostAddress}}/tasks
+Accept: application/json
+
+###
+
+GET {{TaskBoard.Api_HostAddress}}/tasks?pageNumber=1&pageSize=10&isDone=false&search=learn&sortBy=dueDate&sortDirection=desc
+Accept: application/json
+
+###
+
+GET {{TaskBoard.Api_HostAddress}}/tasks/1
+Accept: application/json
+
+###
+
+POST {{TaskBoard.Api_HostAddress}}/tasks
+Content-Type: application/json
+
+{
+  "title": "Practice dependency injection"
+}
+
+###
+
+PUT {{TaskBoard.Api_HostAddress}}/tasks/1
+Content-Type: application/json
+
+{
+  "title": "Learn C# records",
+  "isDone": true
+}
+
+###
+
+PATCH {{TaskBoard.Api_HostAddress}}/tasks/2/complete
+Accept: application/json
+
+###
+
+DELETE {{TaskBoard.Api_HostAddress}}/tasks/1
+
+###
