@@ -17,9 +17,11 @@ Build a small ASP.NET Core Todo API while learning real backend concepts step by
 - Service tests and HTTP integration tests
 - Background jobs
 - Message queues
+- Change Data Capture (CDC) later, after outbox and queues
 - Cron jobs / scheduled jobs
-- Observability: logs, metrics, and traces
+- Observability: logs, health checks, metrics, traces, dashboards, and alerts
 - Resilience: timeouts, retries, and graceful shutdown
+- Distributed workflow coordination with sagas later
 - Secure configuration and secret handling
 - Deployment, rollback, and operational checks
 - Production-readiness basics
@@ -77,7 +79,7 @@ Program.cs
 
 The API already has PostgreSQL persistence, validation, ProblemDetails-based error handling, service-level tests, response DTOs, explicit OpenAPI response metadata, HTTP integration tests, EF Core mapping constraints, indexes, `.env`-based configuration, `CancellationToken` support, and bounded/queryable list endpoints.
 
-The previous list endpoint target is complete. The next best learning target is **route groups and endpoint organization**. After that, move into users, relationships, and authentication.
+The route groups and endpoint organization target is complete. The next best learning target is **users and EF Core relationships**. After that, move into querying related data, authentication, and ownership-based authorization.
 
 ## Already Learned
 
@@ -546,7 +548,7 @@ Example: a `User` who owns many `TodoTask` rows.
 
 Key idea: model ownership before adding serious authorization. Auth is clearer when a task actually belongs to a user.
 
-### Transactions
+### Transactions and ACID
 
 A transaction groups multiple database operations so they either all succeed or all fail together.
 
@@ -567,7 +569,35 @@ catch
 
 Key idea: without transactions, a crash halfway through a multi-step operation can leave the database in a broken state.
 
+ACID is the reliability model behind database transactions:
+
+- Atomicity: all changes in the transaction happen, or none do
+- Consistency: database rules and constraints remain valid
+- Isolation: concurrent transactions do not corrupt each other
+- Durability: committed changes survive crashes and restarts
+
+PostgreSQL already gives strong transactional behavior for normal EF Core writes. The learning goal is to know when one `SaveChangesAsync()` is enough and when a workflow needs an explicit transaction around multiple operations.
+
 Learn before: idempotency, background jobs, and cron jobs that modify multiple rows in one run.
+
+### Timeouts, Retries, and Exponential Backoff
+
+Timeouts prevent the API or worker from waiting forever when a database, queue, cache, or external HTTP service is slow.
+
+Retries handle temporary failures, but they can also make outages worse if every request retries immediately.
+
+Things to learn:
+
+- Set explicit timeouts for outbound HTTP calls and queue operations
+- Avoid unbounded waits in background workers
+- Retry only operations that are safe to repeat
+- Use exponential backoff instead of retrying instantly
+- Add jitter so many clients do not retry at the exact same time
+- Stop retrying after a clear limit
+
+Key idea: timeouts define when you stop waiting; retries define when you try again. Both need limits.
+
+Learn before: idempotency, outbox publishing, queue consumers, and circuit breakers.
 
 ### Idempotency and Safe Retries
 
@@ -730,6 +760,63 @@ Key idea: a queue decouples services and workers, but it does not replace the da
 Learn after: background jobs, transactions, idempotency, and outbox.
 
 Related note: `docs/background-jobs-workers-and-queues.md`
+
+### Change Data Capture (CDC)
+
+Change Data Capture streams database changes from the transaction log instead of having app code poll tables for new rows.
+
+Example shape:
+
+```text
+PostgreSQL transaction log
+  -> CDC connector
+  -> event stream / message broker
+  -> consumers
+```
+
+CDC is powerful because it can publish changes after they are committed without adding publish logic to every write path. It is also more operationally advanced than a basic outbox worker.
+
+Things to learn:
+
+- Transaction logs and committed database changes
+- CDC connectors such as Debezium
+- Event streams built from database changes
+- Why CDC can replace polling
+- Schema changes and event compatibility
+- Operational concerns: connector downtime, offsets, replay, and duplicate events
+
+Key idea: outbox is the best first pattern for this project. CDC is a later event-streaming option once database transactions, outbox processing, queues, and idempotent consumers are understood.
+
+Learn after: transactions, outbox, message queues, idempotent consumers, and observability.
+
+### Saga Pattern
+
+A saga coordinates a business workflow that spans multiple services or independent transactional boundaries.
+
+Example:
+
+```text
+Create task
+  -> assign owner
+  -> send notification
+  -> update analytics
+```
+
+If one step fails, the system cannot roll back everything with one database transaction. Instead, each step either completes or triggers a compensating action.
+
+Things to learn:
+
+- Local transactions per step
+- Compensating actions
+- Orchestration vs choreography
+- Saga state storage
+- Timeout handling inside long-running workflows
+- Idempotent message handlers
+- Failure visibility and manual repair paths
+
+Key idea: a saga is not needed for simple CRUD. It becomes useful when one user action becomes a multi-step workflow across services, queues, workers, or external systems.
+
+Learn after: message queues, outbox, idempotency, background workers, distributed tracing, and basic service boundaries.
 
 ### Cron Jobs / Scheduled Jobs
 
@@ -911,21 +998,6 @@ Log.Information("Task {TaskId} created by user {UserId}", task.Id, userId);
 
 Key idea: logs are your visibility into what the app did in production.
 
-**Metrics and OpenTelemetry**
-
-Logs tell you what happened in individual events. Metrics and traces tell you how the system behaves over time and across services.
-
-Things to learn:
-
-- Request rate, error rate, and latency
-- Database query duration
-- Queue publish and consume counts
-- Background job success and failure counts
-- Distributed traces across API, database, queue, and worker
-- OpenTelemetry basics
-
-Key idea: production debugging needs more than logs. You need enough telemetry to see latency, failures, and dependencies.
-
 **Health Checks**
 
 Built into ASP.NET Core. Kubernetes and load balancers use this endpoint to know if the app is alive:
@@ -941,6 +1013,37 @@ Things to learn:
 - Dependency checks for PostgreSQL, Redis, or a message broker
 
 Key idea: production systems need a standard way to check app health without calling business endpoints.
+
+**Metrics and OpenTelemetry**
+
+Logs tell you what happened in individual events. Metrics and traces tell you how the system behaves over time and across services.
+
+Things to learn:
+
+- Request rate, error rate, and latency
+- Database query duration
+- Queue publish and consume counts
+- Background job success and failure counts
+- Distributed traces across API, database, queue, and worker
+- OpenTelemetry basics
+
+Key idea: production debugging needs more than logs. You need enough telemetry to see latency, failures, and dependencies.
+
+**Prometheus and Grafana**
+
+Prometheus stores time-series metrics by scraping the app's metrics endpoint. Grafana turns those metrics into dashboards.
+
+Learn this after the app emits useful metrics. Otherwise, dashboarding becomes decoration instead of operational feedback.
+
+Things to learn:
+
+- Exposing a `/metrics` endpoint
+- Prometheus scrape targets and scrape intervals
+- Grafana dashboards for request rate, error rate, and latency
+- Dashboards for background job failures, queue depth, and database behavior
+- Why percentiles such as P95 and P99 matter more than average latency
+
+Key idea: OpenTelemetry describes and exports telemetry; Prometheus stores metrics; Grafana visualizes them.
 
 **Alerting and Operational Signals**
 
@@ -969,18 +1072,47 @@ Key idea: if tests only run locally, they will eventually be skipped. Automate t
 
 ### Phase 4: Production Readiness
 
-**Resilience: Timeouts, Retries, and Circuit Breakers**
+**Timeouts**
 
 Production systems spend a lot of time waiting on things that can fail: databases, queues, caches, HTTP APIs, and file storage.
 
 Things to learn:
 
 - Set explicit timeouts for outbound calls
-- Retry only safe operations
-- Use backoff instead of retrying instantly
-- Avoid retry storms
-- Use circuit breakers for repeatedly failing dependencies
+- Make background workers stop waiting when work is cancelled
 - Keep database transactions short
+- Choose different timeout values for user-facing requests and background work
+- Log timeout failures clearly enough to identify the slow dependency
+
+Key idea: every external wait should have a limit. Without a timeout, one slow dependency can tie up app resources indefinitely.
+
+**Retries and Exponential Backoff**
+
+Retries are useful for temporary failures such as network blips, busy services, or a queue broker that briefly disconnects.
+
+Things to learn:
+
+- Retry only safe or idempotent operations
+- Use exponential backoff instead of retrying instantly
+- Add jitter to avoid many callers retrying at the same time
+- Set a maximum retry count or maximum retry duration
+- Avoid retry storms during an outage
+- Record retry attempts in logs or metrics
+
+Key idea: retries are not a substitute for correctness. They must be bounded, delayed, observable, and paired with idempotency.
+
+**Circuit Breakers**
+
+Circuit breakers stop calling a dependency that is repeatedly failing, giving it time to recover and preventing the caller from wasting resources.
+
+Things to learn:
+
+- Open, half-open, and closed circuit states
+- Failure thresholds
+- Recovery windows
+- Fallback behavior
+- How circuit breakers differ from retries
+- Why circuit breakers are usually for outbound dependencies, not local validation failures
 
 Key idea: failure is normal. Resilience means failing predictably, retrying safely, and not making an outage worse.
 
@@ -1148,35 +1280,35 @@ Key idea: use EF Core for normal CRUD and most writes; consider Dapper later for
 
 ## Recommended Next Steps
 
-### Step 1: Organize Endpoints With Route Groups
-
-Move task endpoints into a route group or endpoint extension method now that the list endpoint work has made `Program.cs` larger.
-
-Expected result: routing stays readable without introducing Clean Architecture too early.
-
-### Step 2: Add Users and EF Core Relationships
+### Step 1: Add Users and EF Core Relationships
 
 Add a `User` entity and connect `TodoTask` to it with a foreign key.
 
 Expected result: tasks have ownership, which makes authentication and authorization easier to understand.
 
-### Step 3: Add JWT Authentication and Ownership Authorization
+### Step 2: Add JWT Authentication and Ownership Authorization
 
 Require a signed-in user and make sure users only access their own tasks.
 
 Expected result: the API moves from "task CRUD" to a real multi-user backend.
 
-### Step 4: Learn Transactions, Idempotency, Background Jobs, Outbox, and Message Queues
+### Step 3: Learn Transactions, Timeouts, Retries, Idempotency, Background Jobs, Outbox, and Message Queues
 
 Use these once one user action needs multiple database writes or a reliable side effect.
 
-Expected result: multi-step operations become safer under retries, failures, background processing, and asynchronous worker communication.
+Expected result: multi-step operations become safer under timeouts, retries, failures, background processing, and asynchronous worker communication.
 
-### Step 5: Add Production-Readiness Basics
+### Step 4: Add Production-Readiness Basics
 
-Add structured logging, metrics/tracing, health checks, CI, Docker Compose, deployment/rollback basics, secure secret handling, CORS, rate limiting, resilience policies, and load testing.
+Add structured logging, health checks, metrics/tracing, Prometheus/Grafana dashboards, CI, Docker Compose, deployment/rollback basics, secure secret handling, CORS, rate limiting, resilience policies, and load testing.
 
 Expected result: the API becomes easier to run, test, observe, deploy, recover, and protect outside local development.
+
+### Step 5: Explore CDC and Sagas in a Distributed System
+
+After outbox, queues, workers, idempotent consumers, and observability are comfortable, move CDC and saga practice into the distributed systems learning path.
+
+Expected result: event streaming and cross-service workflows are learned after the simpler reliability patterns are already clear.
 
 ## Learning Checklist
 
@@ -1217,10 +1349,10 @@ Expected result: the API becomes easier to run, test, observe, deploy, recover, 
 - [x] Pagination, filtering, and sorting on list endpoints
 - [x] Learned middleware pipeline execution order (onion/call-stack model)
 - [x] Learned ASP.NET Core naming-prefix patterns (`Add*`/`Use*`/`Map*`/`Results.*`/`.Produces*`)
+- [x] Route groups and endpoint organization
 
 ### Next
 
-- [ ] Route groups and endpoint organization
 - [ ] EF Core relationships (`User` -> `TodoTask`)
 - [ ] Querying related data with `Include()`
 - [ ] JWT authentication (`AddJwtBearer`, `[Authorize]`, claims)
@@ -1228,11 +1360,15 @@ Expected result: the API becomes easier to run, test, observe, deploy, recover, 
 
 ### Later
 
-- [ ] Transactions (`BeginTransactionAsync`, rollback)
+- [ ] Transactions and ACID (`BeginTransactionAsync`, rollback, ACID guarantees)
+- [ ] Timeouts for outbound calls and worker waits
+- [ ] Retries and exponential backoff
 - [ ] Idempotency and safe retries (`Idempotency-Key`, duplicate prevention)
 - [ ] Background jobs with `BackgroundService`
 - [ ] Outbox pattern for reliable side effects
 - [ ] Message queues (`RabbitMQ`, producers, consumers, ack/retry/dead-letter)
+- [ ] Change Data Capture (CDC)
+- [ ] Saga pattern for distributed workflows
 - [ ] Cron jobs / scheduled jobs
 - [ ] Role-based authorization
 - [ ] Refresh tokens
@@ -1242,8 +1378,9 @@ Expected result: the API becomes easier to run, test, observe, deploy, recover, 
 - [ ] `IMemoryCache` caching
 - [ ] Redis distributed caching
 - [ ] Structured logging with Serilog
-- [ ] Metrics and tracing with OpenTelemetry
 - [ ] Health checks (`MapHealthChecks`)
+- [ ] Metrics and tracing with OpenTelemetry
+- [ ] Prometheus and Grafana dashboards
 - [ ] Alerting and operational signals
 - [ ] GitHub Actions CI
 - [ ] Docker Compose (API + PostgreSQL + Redis)
@@ -1251,7 +1388,7 @@ Expected result: the API becomes easier to run, test, observe, deploy, recover, 
 - [ ] Production secrets management
 - [ ] CORS (`AddCors`, `UseCors`)
 - [ ] Rate limiting (`AddRateLimiter`)
-- [ ] Timeouts, retries, backoff, and circuit breakers
+- [ ] Circuit breakers for failing dependencies
 - [ ] Graceful shutdown for HTTP requests and workers
 - [ ] Security hardening and dependency vulnerability scanning
 - [ ] Load testing and capacity checks
@@ -1292,6 +1429,6 @@ Each layer has a job:
 
 Do not add too many abstractions yet. The current project is at a good learning size.
 
-The next best move is **route groups and endpoint organization**. The API contract, validation, persistence, tests, configuration, database constraints, cancellation support, and bounded list endpoint are now in place; the next risk is `Program.cs` becoming harder to scan as endpoint behavior grows.
+The next best move is **users and EF Core relationships**. The task endpoints are now organized behind `app.MapTaskEndpoints()`, so the next useful backend concept is ownership: a user owns many tasks.
 
-After that, add users, relationships, and authentication. Keep Clean Architecture, CQRS, MediatR, and Dapper for later, when the app is large enough for those tools to solve real problems.
+After that, add authentication and ownership-based authorization. Keep Clean Architecture, CQRS, MediatR, and Dapper for later, when the app is large enough for those tools to solve real problems.

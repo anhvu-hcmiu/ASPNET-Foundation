@@ -1,10 +1,7 @@
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 using TaskBoard.Api.Data;
-using TaskBoard.Api.Models;
-using TaskBoard.Api.Requests;
-using TaskBoard.Api.Responses;
+using TaskBoard.Api.Endpoints;
 using TaskBoard.Api.Services;
 
 // Load .env file into environment variables before configuration is read.
@@ -31,9 +28,6 @@ builder.Services.AddValidation();
 
 var app = builder.Build();
 
-static TaskResponse ToResponse(TodoTask task) =>
-    new(task.Id, task.Title, task.IsDone, task.DueDate);
-
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
@@ -58,85 +52,7 @@ app.UseStatusCodePages();
 
 app.UseHttpsRedirection();
 
-app.MapGet("/tasks", async (
-    [AsParameters] TaskQueryParameters query,
-    ITaskService taskService,
-    CancellationToken cancellationToken) =>
-{
-    var validationErrors = query.Validate();
-    if (validationErrors.Count > 0)
-    {
-        return Results.ValidationProblem(validationErrors);
-    }
-
-    var tasks = await taskService.GetAllAsync(query, cancellationToken);
-    var response = new PagedResponse<TaskResponse>(
-        tasks.Items.Select(ToResponse).ToList(),
-        tasks.TotalCount,
-        tasks.PageNumber,
-        tasks.PageSize);
-
-    return Results.Ok(response);
-})
-.Produces<PagedResponse<TaskResponse>>(StatusCodes.Status200OK)
-.ProducesValidationProblem();
-
-app.MapGet("/tasks/{id:int}", async (int id, ITaskService taskService, CancellationToken cancellationToken) =>
-{
-    var task = await taskService.GetByIdAsync(id, cancellationToken);
-
-    return task is null
-        ? Results.NotFound()
-        : Results.Ok(ToResponse(task));
-})
-.WithName("GetTaskById")
-.Produces<TaskResponse>(StatusCodes.Status200OK)
-.ProducesProblem(StatusCodes.Status404NotFound);
-
-app.MapPost("/tasks", async (CreateTaskRequest request, ITaskService taskService, CancellationToken cancellationToken) =>
-{
-    var task = await taskService.CreateAsync(request, cancellationToken);
-
-    Console.WriteLine($"Task created: {task.Id} - {task.Title}");
-
-    return Results.Created($"/tasks/{task.Id}", ToResponse(task));
-})
-.Produces<TaskResponse>(StatusCodes.Status201Created)
-.ProducesValidationProblem();
-
-app.MapPut("/tasks/{id:int}", async (int id, UpdateTaskRequest request, ITaskService taskService, CancellationToken cancellationToken) =>
-{
-    var updatedTask = await taskService.UpdateAsync(id, request, cancellationToken);
-
-    return updatedTask is null
-        ? Results.NotFound()
-        : Results.Ok(ToResponse(updatedTask));
-})
-.Produces<TaskResponse>(StatusCodes.Status200OK)
-.ProducesValidationProblem()
-.ProducesProblem(StatusCodes.Status404NotFound);
-
-app.MapPatch("/tasks/{id:int}/complete", async (int id, ITaskService taskService, CancellationToken cancellationToken) =>
-{
-    var updatedTask = await taskService.CompleteAsync(id, cancellationToken);
-
-    return updatedTask is null
-        ? Results.NotFound()
-        : Results.Ok(ToResponse(updatedTask));
-})
-.Produces<TaskResponse>(StatusCodes.Status200OK)
-.ProducesProblem(StatusCodes.Status404NotFound);
-
-app.MapDelete("/tasks/{id:int}", async (int id, ITaskService taskService, CancellationToken cancellationToken) =>
-{
-    var deleted = await taskService.DeleteAsync(id, cancellationToken);
-
-    return deleted
-        ? Results.NoContent()
-        : Results.NotFound();
-})
-.Produces(StatusCodes.Status204NoContent)
-.ProducesProblem(StatusCodes.Status404NotFound);
+app.MapTaskEndpoints();
 
 app.Run();
 

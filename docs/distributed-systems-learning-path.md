@@ -10,7 +10,7 @@ This note captures the brainstormed plan for a local distributed systems project
 
 ## Goal
 
-Run multiple .NET processes on one machine with Docker Compose, connected by a message broker, observable through structured logs and distributed traces. Focus on patterns (outbox, idempotency, sagas) before tooling ceremony.
+Run multiple .NET processes on one machine with Docker Compose, connected by a message broker, observable through structured logs, metrics dashboards, and distributed traces. Focus on patterns (outbox, idempotency, CDC, sagas) before tooling ceremony.
 
 ---
 
@@ -27,7 +27,9 @@ Docker Compose
 │     TaskCreatedEvent, TaskCompletedEvent, etc.
 ├── postgres               (shared DB, one schema per service or fully shared)
 ├── rabbitmq               (with management UI at :15672)
-└── seq                    (structured log viewer at :5341)
+├── seq                    (structured log viewer at :5341)
+├── prometheus             (metrics storage and scraping)
+└── grafana                (metrics dashboards)
 ```
 
 ### What each split teaches
@@ -67,16 +69,18 @@ Docker Compose
 
 14. Correlation IDs propagated through RabbitMQ message headers
 15. OpenTelemetry with distributed tracing — visualized in Jaeger
-16. Dead-letter queues + poison message handling
-17. Competing consumers — run 2 Worker instances, observe idempotency behavior under load
-18. Saga pattern — multi-step workflow: create task → assign → notify → handle failure at each step
+16. Prometheus + Grafana dashboards — visualize request rate, error rate, latency, worker failures, and queue depth
+17. Dead-letter queues + poison message handling
+18. CDC as an advanced alternative to polling/outbox processing — understand transaction-log-based event streaming
+19. Competing consumers — run 2 Worker instances, observe idempotency behavior under load
+20. Saga pattern — multi-step workflow: create task → assign → notify → handle failure at each step
 
 ### Phase D: Production patterns (informed by real distributed experience)
 
-19. Rate limiting, CORS, security hardening
-20. Redis — add to Docker Compose (now you have a pattern for adding services)
-21. Deployment, rollback, secrets management
-22. Load testing against the full multi-service stack
+21. Rate limiting, CORS, security hardening
+22. Redis — add to Docker Compose (now you have a pattern for adding services)
+23. Deployment, rollback, secrets management
+24. Load testing against the full multi-service stack
 
 ---
 
@@ -87,7 +91,10 @@ Docker Compose
 | **Docker Compose** | One `docker compose up` starts everything. Teaches networking, env vars, health checks organically. |
 | **RabbitMQ** | Management UI at `:15672` makes queues, bindings, message counts, and dead letters *visible*. Much better than Kafka for learning. |
 | **Seq** (free tier) | Structured log viewer. Paste a `TraceId`, see every log line across API + Worker for that request. Highest-value learning tool for local distributed work. |
+| **Prometheus** | Scrapes and stores metrics from the API, Worker, RabbitMQ, and other services. |
+| **Grafana** | Builds dashboards from Prometheus metrics so latency, errors, queue depth, and worker health are visible over time. |
 | **Jaeger** | Distributed trace visualizer — shows spans across services in a timeline. Pairs with OpenTelemetry. |
+| **Debezium** | CDC connector to learn transaction-log-based event streaming after outbox and RabbitMQ are understood. |
 | **DataGrip** | Already installed. Useful for inspecting outbox table and idempotency key storage. |
 
 ### What to skip locally
@@ -107,6 +114,7 @@ These are not in the current `taskboard-api-learning-path.md` but matter for dis
 - **`TaskBoard.Contracts` shared library** — where message/event types live
 - **Correlation ID propagation** — HTTP → RabbitMQ message header → Worker → Serilog → Seq
 - **Saga / process manager pattern** — multi-step workflows with failure handling
+- **CDC** — transaction-log-based event streaming as an advanced alternative to polling an outbox table
 - **Competing consumers** — running multiple Worker instances and what that means for idempotency
 - **Message contract versioning** — evolving event shapes without breaking consumers
 - **Back-pressure** — what happens when the queue fills faster than workers drain it
